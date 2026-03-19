@@ -1,18 +1,18 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from './context/AuthContext';
 import { useTranslation } from 'react-i18next';
-import { db } from './firebase'; //
+import { db } from './firebase';
 import { 
   collection, 
   onSnapshot, 
   doc, 
-  addDoc, 
   updateDoc, 
   deleteDoc, 
   query, 
   orderBy, 
-  serverTimestamp 
-} from 'firebase/firestore'; //
+  serverTimestamp,
+  addDoc 
+} from 'firebase/firestore';
 
 import UserTable from './components/UserTable';
 import Management from './components/Management';
@@ -21,8 +21,8 @@ import MfaChallenge from './components/MfaChallenge';
 import AddUserModal from './components/AddUserModal';
 
 function App() {
-  const { user, isMfaRequired, logout } = useAuth(); //
-  const { t, i18n } = useTranslation(); //
+  const { user, isMfaRequired, logout } = useAuth();
+  const { t, i18n } = useTranslation();
   const [activeTab, setActiveTab] = useState("inventory");
   const [toast, setToast] = useState({ show: false, message: "" });
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -30,17 +30,15 @@ function App() {
   const [users, setUsers] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
 
-  // 1. Listeners em Tempo Real (Firestore)
+  // Listeners em Tempo Real
   useEffect(() => {
     if (!user) return;
 
-    // Escutar Usuários do Banco
     const unsubUsers = onSnapshot(collection(db, "users"), (snapshot) => {
       const usersList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       setUsers(usersList);
     });
 
-    // Escutar Logs de Auditoria
     const qLogs = query(collection(db, "audit_logs"), orderBy("timestamp", "desc"));
     const unsubLogs = onSnapshot(qLogs, (snapshot) => {
       const logsList = snapshot.docs.map(doc => ({ 
@@ -59,27 +57,20 @@ function App() {
     setTimeout(() => setToast({ show: false, message: "" }), 3000);
   };
 
-  // 2. Operações de Escrita no Firestore
-  const addUser = async (newUser) => {
-    try {
-      const identity = { ...newUser, status: "Active", createdAt: serverTimestamp() };
-      await addDoc(collection(db, "users"), identity);
-      
-      await addDoc(collection(db, "audit_logs"), {
-        timestamp: serverTimestamp(),
-        actor: user.name,
-        actionKey: 'action_created',
-        target: identity.name
-      });
-      
-      showToast(`${t('toast_success')} ${identity.name}`);
-      setIsModalOpen(false);
-    } catch (e) { showToast("Erro ao conectar ao Banco de Dados"); }
+  // Função disparada após o AddUserModal criar o utilizador no Auth/Firestore
+  const handleUserAdded = async (userProfile) => {
+    await addDoc(collection(db, "audit_logs"), {
+      timestamp: serverTimestamp(),
+      actor: user.name,
+      actionKey: 'action_created',
+      target: userProfile.name
+    });
+    showToast(`${t('toast_success')} ${userProfile.name}`);
   };
 
   const toggleStatus = async (id) => {
-    if (id === user.id) {
-      showToast("Erro: Você não pode desativar sua própria conta");
+    if (id === user.uid) { // Validação via UID
+      showToast("Erro: Impossível desativar a própria conta");
       return;
     }
     const target = users.find(u => u.id === id);
@@ -93,11 +84,13 @@ function App() {
       actionKey: newStatus === 'Active' ? 'action_provisioned' : 'action_deprovisioned',
       target: target.name
     });
-    showToast(`${t('toast_success')} ${target.name}`);
   };
 
   const deleteUser = async (id) => {
-    if (id === user.id) { showToast("Erro: Auto-exclusão proibida"); return; }
+    if (id === user.uid) {
+      showToast("Erro: Auto-exclusão proibida");
+      return;
+    }
     const target = users.find(u => u.id === id);
     
     await deleteDoc(doc(db, "users", id));
@@ -108,11 +101,9 @@ function App() {
       actionKey: 'action_deleted',
       target: target.name
     });
-    showToast(`${t('toast_deleted')} ${target.name}`);
   };
 
   const updateUserRole = async (id, newRole) => {
-    if (id === user.id) { showToast("Erro: Auto-promoção proibida"); return; }
     const target = users.find(u => u.id === id);
     
     await updateDoc(doc(db, "users", id), { role: newRole });
@@ -123,7 +114,6 @@ function App() {
       actionKey: 'action_role_changed',
       target: `${target.name} (${newRole})`
     });
-    showToast(`${t('toast_success')} ${target.name}`);
   };
 
   const hasAuditAccess = ["admin", "auditor"].includes(user?.role?.toLowerCase());
@@ -139,7 +129,7 @@ function App() {
         </div>
       )}
 
-      {isModalOpen && <AddUserModal onClose={() => setIsModalOpen(false)} onAdd={addUser} />}
+      {isModalOpen && <AddUserModal onClose={() => setIsModalOpen(false)} onAdd={handleUserAdded} />}
 
       <header className="bg-white border-b border-slate-200 px-8 py-4 flex justify-between items-center shadow-sm sticky top-0 z-40">
         <div className="flex items-center gap-8">
@@ -184,7 +174,7 @@ function App() {
             </h3>
             <div className="space-y-2 max-h-48 overflow-y-auto font-mono custom-scrollbar">
               {auditLogs.map((log) => (
-                <div key={log.id} className="flex items-center gap-4 text-[10px] text-slate-500 border-l border-slate-800 pl-4 py-1 hover:border-blue-500 transition-all">
+                <div key={log.id} className="flex items-center gap-4 text-[10px] text-slate-500 border-l border-slate-800 pl-4 py-1">
                   <span className="text-slate-700">[{log.time}]</span>
                   <span className="text-blue-600 font-bold">@{log.actor?.toLowerCase()}</span>
                   <span className={`font-black ${log.actionKey.includes('provisioned') || log.actionKey.includes('created') ? 'text-green-600' : 'text-red-600'}`}>
