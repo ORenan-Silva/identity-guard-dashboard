@@ -1,44 +1,48 @@
 import { createContext, useContext, useState } from 'react';
+import { db } from '../firebase';
+import { collection, query, where, getDocs } from 'firebase/firestore';
 
 const AuthContext = createContext();
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isMfaRequired, setIsMfaRequired] = useState(false);
+  const [tempUser, setTempUser] = useState(null);
 
   const login = async (email, password) => {
-    const defaultUsers = [
-      { id: 1, name: "Renan", role: "Admin", status: "Active", email: "renan@test.com", password: "123" },
-      { id: 2, name: "Ana Maria", role: "Editor", status: "Active", email: "ana@test.com", password: "123" },
-      { id: 3, name: "Carlos I.", role: "Viewer", status: "Inactive", email: "carlos@test.com", password: "123" }
-    ];
+    try {
+      const q = query(
+        collection(db, "users"), 
+        where("email", "==", email.toLowerCase()), 
+        where("password", "==", password) // Futuramente usaremos Firebase Auth para Hashing
+      );
+      
+      const querySnapshot = await getDocs(q);
 
-    const savedData = localStorage.getItem('iam_users');
-    let usersToSearch = savedData ? JSON.parse(savedData) : defaultUsers;
-    
-    usersToSearch = usersToSearch.map(u => ({ ...u, password: u.password || "123" }));
+      if (!querySnapshot.empty) {
+        const userData = { id: querySnapshot.docs[0].id, ...querySnapshot.docs[0].data() };
 
-    const foundUser = usersToSearch.find(u => 
-      u.email.toLowerCase() === email.toLowerCase() && 
-      u.password === password
-    );
+        if (userData.status !== 'Active') {
+          return { success: false, reason: 'account_inactive' };
+        }
 
-    if (!foundUser) {
+        // IAM Policy: Todo login exige MFA neste sistema
+        setTempUser(userData);
+        setIsMfaRequired(true); 
+        return { success: true };
+      }
       return { success: false, reason: 'invalid_credentials' };
+    } catch (error) {
+      return { success: false, reason: 'server_error' };
     }
-
-    if (foundUser.status !== 'Active') {
-      return { success: false, reason: 'account_inactive' };
-    }
-
-    setUser(foundUser);
-    setIsMfaRequired(true);
-    return { success: true };
   };
 
   const verifyMfa = async (code) => {
+    // Simulação de verificação. No próximo passo usaremos TOTP real.
     if (code === "123456") {
+      setUser(tempUser);
       setIsMfaRequired(false);
+      setTempUser(null);
       return true;
     }
     return false;
