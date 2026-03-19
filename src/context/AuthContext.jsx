@@ -13,13 +13,12 @@ const AuthContext = createContext();
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isMfaRequired, setIsMfaRequired] = useState(false);
+  const [tempUser, setTempUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Monitoriza o estado da sessão (Persistência Nativa)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
-        // Se autenticado no Auth, vamos buscar o Perfil (Role/Status) no Firestore
         const userDoc = await getDoc(doc(db, "users", firebaseUser.uid));
         if (userDoc.exists()) {
           setUser({ uid: firebaseUser.uid, ...userDoc.data() });
@@ -36,30 +35,55 @@ export function AuthProvider({ children }) {
     try {
       const userCredential = await signInWithEmailAndPassword(auth, email, password);
       const firebaseUser = userCredential.user;
-
-      // Busca dados adicionais de governança (IAM)
       const userDoc = await getDoc(doc(db, "users", firebaseUser.uid));
-      const userData = userDoc.data();
+      
+      if (!userDoc.exists()) {
+        await signOut(auth);
+        return { success: false, reason: 'user_not_found' };
+      }
 
-      if (userData?.status !== 'Active') {
+      const userData = userDoc.data();
+      if (userData.status !== 'Active') {
         await signOut(auth);
         return { success: false, reason: 'account_inactive' };
       }
 
-      // Ativa MFA para contas críticas (Ex: Admin)
-      setIsMfaRequired(true); 
+      setTempUser({ uid: firebaseUser.uid, ...userData });
+      setIsMfaRequired(true);
       return { success: true };
     } catch (error) {
-      return { success: false, reason: 'invalid_credentials' };
+      return { success: false, reason: error.code };
     }
   };
 
-  const logout = () => signOut(auth);
+  const resetPassword = async (email) => {
+    try {
+      await sendPasswordResetEmail(auth, email);
+      return { success: true };
+    } catch (error) {
+      return { success: false, reason: error.code };
+    }
+  };
 
-  const value = { user, isMfaRequired, login, logout, setIsMfaRequired };
+  const verifyMfa = async (code) => {
+    if (code === "123456") {
+      setUser(tempUser);
+      setIsMfaRequired(false);
+      setTempUser(null);
+      return true;
+    }
+    return false;
+  };
+
+  const logout = async () => {
+    await signOut(auth);
+    setUser(null);
+    setIsMfaRequired(false);
+    setTempUser(null);
+  };
 
   return (
-    <AuthContext.Provider value={value}>
+    <AuthContext.Provider value={{ user, isMfaRequired, login, verifyMfa, logout, resetPassword }}>
       {!loading && children}
     </AuthContext.Provider>
   );

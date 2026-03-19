@@ -37,7 +37,11 @@ const resources = {
         "action_deleted": "DELETED",
         "toast_deleted": "Identity permanently removed:",
         "btn_add_user": "Add Identity",
-        "action_created": "CREATED"
+        "action_created": "CREATED",
+        "forgot_password": "Forgot Password",
+        "msg_enter_email": "Please enter your email to reset your password.",
+        "msg_reset_sent": "Reset email sent! Please check your inbox.",
+        "msg_reset_error": "Error sending email. Please check the address."
     }
   },
   pt: {
@@ -76,7 +80,11 @@ const resources = {
         "action_deleted": "EXCLUÍDO",
         "toast_deleted": "Identidade removida permanentemente:",
         "btn_add_user": "Adicionar Identidade",
-        "action_created": "CRIADO"
+        "action_created": "CRIADO",
+        "forgot_password": "Esqueci minha senha",
+        "msg_enter_email": "Por favor, insira seu e-mail para redefinir sua senha.",
+        "msg_reset_sent": "E-mail de redefinição enviado! Verifique sua caixa de entrada.",
+        "msg_reset_error": "Erro ao enviar e-mail. Verifique o endereço."
     }
   },
   fr: {
@@ -114,7 +122,11 @@ const resources = {
         "action_deleted": "SUPPRIMÉ",
         "toast_deleted": "Identité supprimée définitivement:",
         "btn_add_user": "Ajouter une Identité",
-        "action_created": "CRIÉ"
+        "action_created": "CRIÉ",
+        "forgot_password": "Mot de passe oublié",
+        "msg_enter_email": "Veuillez entrer votre e-mail pour réinitialiser votre mot de passe.",
+        "msg_reset_sent": "E-mail de réinitialisation envoyé! Veuillez vérifier votre boîte de réception.",
+        "msg_reset_error": "Erreur lors de l'envoi de l'e-mail. Veuillez vérifier l'adresse."
     }
   },
   de: {
@@ -152,7 +164,12 @@ const resources = {
         "action_deleted": "GELÖSCHT",
         "toast_deleted": "Identität dauerhaft entfernt:",
         "btn_add_user": "Identität Hinzufügen",
-        "action_created": "ERSTELLT"}
+        "action_created": "ERSTELLT",
+        "forgot_password": "Passwort vergessen",
+        "msg_enter_email": "Bitte geben Sie Ihre E-Mail-Adresse ein, um Ihr Passwort zurückzusetzen.",
+        "msg_reset_sent": "Reset-E-Mail gesendet! Bitte überprüfen Sie Ihren Posteingang.",
+        "msg_reset_error": "Fehler beim Senden der E-Mail. Bitte überprüfen Sie die Adresse."
+      }
     }
   };
 
