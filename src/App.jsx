@@ -1,6 +1,19 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from './context/AuthContext';
 import { useTranslation } from 'react-i18next';
+import { db } from './firebase'; //
+import { 
+  collection, 
+  onSnapshot, 
+  doc, 
+  addDoc, 
+  updateDoc, 
+  deleteDoc, 
+  query, 
+  orderBy, 
+  serverTimestamp 
+} from 'firebase/firestore'; //
+
 import UserTable from './components/UserTable';
 import Management from './components/Management';
 import Login from './components/Login';
@@ -8,81 +21,108 @@ import MfaChallenge from './components/MfaChallenge';
 import AddUserModal from './components/AddUserModal';
 
 function App() {
-  const { user, isMfaRequired, logout } = useAuth();
-  const { t, i18n } = useTranslation();
+  const { user, isMfaRequired, logout } = useAuth(); //
+  const { t, i18n } = useTranslation(); //
   const [activeTab, setActiveTab] = useState("inventory");
   const [toast, setToast] = useState({ show: false, message: "" });
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const [users, setUsers] = useState(() => {
-    const saved = localStorage.getItem('iam_users');
-    return saved ? JSON.parse(saved) : [
-      { id: 1, name: "Renan", role: "Admin", status: "Active", email: "renan@test.com" },
-      { id: 2, name: "Ana Maria", role: "Editor", status: "Active", email: "ana@test.com" },
-      { id: 3, name: "Carlos I.", role: "Viewer", status: "Inactive", email: "carlos@test.com" },
-      { id: 4, name: "Denise Auditor", role: "Auditor", status: "Active", email: "auditoria@test.com" },
-    ];
-  });
+  const [users, setUsers] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
 
-  const [auditLogs, setAuditLogs] = useState(() => {
-    const saved = localStorage.getItem('iam_logs');
-    return saved ? JSON.parse(saved) : [];
-  });
-
+  // 1. Listeners em Tempo Real (Firestore)
   useEffect(() => {
-    localStorage.setItem('iam_users', JSON.stringify(users));
-    localStorage.setItem('iam_logs', JSON.stringify(auditLogs));
-  }, [users, auditLogs]);
+    if (!user) return;
+
+    // Escutar Usuários do Banco
+    const unsubUsers = onSnapshot(collection(db, "users"), (snapshot) => {
+      const usersList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setUsers(usersList);
+    });
+
+    // Escutar Logs de Auditoria
+    const qLogs = query(collection(db, "audit_logs"), orderBy("timestamp", "desc"));
+    const unsubLogs = onSnapshot(qLogs, (snapshot) => {
+      const logsList = snapshot.docs.map(doc => ({ 
+        id: doc.id, 
+        ...doc.data(),
+        time: doc.data().timestamp?.toDate().toLocaleTimeString() || "..." 
+      }));
+      setAuditLogs(logsList);
+    });
+
+    return () => { unsubUsers(); unsubLogs(); };
+  }, [user]);
 
   const showToast = (msg) => {
     setToast({ show: true, message: msg });
     setTimeout(() => setToast({ show: false, message: "" }), 3000);
   };
 
-  const addUser = (newUser) => {
-    const userExists = users.some(u => u.email.toLowerCase() === newUser.email.toLowerCase());
-    if (userExists) {
-      showToast("Error: Email already exists");
-      return;
-    }
-    const identity = { ...newUser, id: Date.now(), status: "Active" };
-    setUsers([...users, identity]);
-    setAuditLogs([{ id: Date.now(), time: new Date().toLocaleTimeString(), actor: user.name, actionKey: 'action_created', target: identity.name }, ...auditLogs]);
-    showToast(`${t('toast_success')} ${identity.name}`);
-    setIsModalOpen(false);
+  // 2. Operações de Escrita no Firestore
+  const addUser = async (newUser) => {
+    try {
+      const identity = { ...newUser, status: "Active", createdAt: serverTimestamp() };
+      await addDoc(collection(db, "users"), identity);
+      
+      await addDoc(collection(db, "audit_logs"), {
+        timestamp: serverTimestamp(),
+        actor: user.name,
+        actionKey: 'action_created',
+        target: identity.name
+      });
+      
+      showToast(`${t('toast_success')} ${identity.name}`);
+      setIsModalOpen(false);
+    } catch (e) { showToast("Erro ao conectar ao Banco de Dados"); }
   };
 
-  const toggleStatus = (id) => {
+  const toggleStatus = async (id) => {
     if (id === user.id) {
-      showToast("Error: You cannot disable your own account");
+      showToast("Erro: Você não pode desativar sua própria conta");
       return;
     }
     const target = users.find(u => u.id === id);
     const newStatus = target.status === 'Active' ? 'Inactive' : 'Active';
-    setUsers(users.map(u => u.id === id ? { ...u, status: newStatus } : u));
-    setAuditLogs([{ id: Date.now(), time: new Date().toLocaleTimeString(), actor: user.name, actionKey: newStatus === 'Active' ? 'action_provisioned' : 'action_deprovisioned', target: target.name }, ...auditLogs]);
+    
+    await updateDoc(doc(db, "users", id), { status: newStatus });
+    
+    await addDoc(collection(db, "audit_logs"), {
+      timestamp: serverTimestamp(),
+      actor: user.name,
+      actionKey: newStatus === 'Active' ? 'action_provisioned' : 'action_deprovisioned',
+      target: target.name
+    });
     showToast(`${t('toast_success')} ${target.name}`);
   };
 
-  const deleteUser = (id) => {
-    if (id === user.id) {
-      showToast("Error: You cannot delete your own account");
-      return;
-    }
+  const deleteUser = async (id) => {
+    if (id === user.id) { showToast("Erro: Auto-exclusão proibida"); return; }
     const target = users.find(u => u.id === id);
-    setUsers(users.filter(u => u.id !== id));
-    setAuditLogs([{ id: Date.now(), time: new Date().toLocaleTimeString(), actor: user.name, actionKey: 'action_deleted', target: target.name }, ...auditLogs]);
+    
+    await deleteDoc(doc(db, "users", id));
+    
+    await addDoc(collection(db, "audit_logs"), {
+      timestamp: serverTimestamp(),
+      actor: user.name,
+      actionKey: 'action_deleted',
+      target: target.name
+    });
     showToast(`${t('toast_deleted')} ${target.name}`);
   };
 
-  const updateUserRole = (id, newRole) => {
-    if (id === user.id) {
-      showToast("Error: You cannot change your own role");
-      return;
-    }
+  const updateUserRole = async (id, newRole) => {
+    if (id === user.id) { showToast("Erro: Auto-promoção proibida"); return; }
     const target = users.find(u => u.id === id);
-    setUsers(users.map(u => u.id === id ? { ...u, role: newRole } : u));
-    setAuditLogs([{ id: Date.now(), time: new Date().toLocaleTimeString(), actor: user.name, actionKey: 'action_role_changed', target: `${target.name} (${newRole})` }, ...auditLogs]);
+    
+    await updateDoc(doc(db, "users", id), { role: newRole });
+    
+    await addDoc(collection(db, "audit_logs"), {
+      timestamp: serverTimestamp(),
+      actor: user.name,
+      actionKey: 'action_role_changed',
+      target: `${target.name} (${newRole})`
+    });
     showToast(`${t('toast_success')} ${target.name}`);
   };
 
@@ -94,7 +134,7 @@ function App() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col font-sans relative">
       {toast.show && (
-        <div className="fixed top-6 right-6 z-[60] bg-slate-900 text-white px-5 py-3 rounded-lg shadow-2xl border-l-4 border-blue-500 flex items-center gap-3 animate-bounce">
+        <div className="fixed top-6 right-6 z-[60] bg-slate-900 text-white px-5 py-3 rounded-lg shadow-2xl border-l-4 border-blue-500 flex items-center gap-3">
           <span className="text-[10px] font-black uppercase tracking-widest font-mono">{toast.message}</span>
         </div>
       )}
@@ -142,15 +182,15 @@ function App() {
             <h3 className="text-blue-400 text-[10px] font-black uppercase tracking-[0.2em] flex items-center gap-2 mb-6">
               <span className="w-2 h-2 bg-blue-500 rounded-full animate-pulse"></span>{t('audit_title')}
             </h3>
-            <div className="space-y-2 max-h-48 overflow-y-auto font-mono scrollbar-hide">
+            <div className="space-y-2 max-h-48 overflow-y-auto font-mono custom-scrollbar">
               {auditLogs.map((log) => (
                 <div key={log.id} className="flex items-center gap-4 text-[10px] text-slate-500 border-l border-slate-800 pl-4 py-1 hover:border-blue-500 transition-all">
                   <span className="text-slate-700">[{log.time}]</span>
-                  <span className="text-blue-600 font-bold">{log.actor}</span>
+                  <span className="text-blue-600 font-bold">@{log.actor?.toLowerCase()}</span>
                   <span className={`font-black ${log.actionKey.includes('provisioned') || log.actionKey.includes('created') ? 'text-green-600' : 'text-red-600'}`}>
                     {t(log.actionKey)}
                   </span>
-                  <span className="text-slate-400">target: <span className="text-slate-200">{log.target}</span></span>
+                  <span className="text-slate-400 flex-grow text-right">target: <span className="text-slate-200">{log.target}</span></span>
                 </div>
               ))}
             </div>
